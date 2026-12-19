@@ -1,0 +1,19 @@
+# ---------- данные и артефакты (не коммитим) ----------
+avi_i2i_rec/
+data/
+*.parquet
+scratch/
+output/
+
+# ---------- python ----------
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+
+# ---------- окружение и секреты ----------
+.env
+.env.*
