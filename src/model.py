@@ -53,11 +53,12 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
         gc = cat.group[a] if a >= 0 else -1
         excl = cb_map.get(r.user_id, _EMPTY)
 
-        # 4 списка-канала, пока пустые (потом склеим и посчитаем один общий скор)
+        # 5 списков-каналов, пока пустые (потом склеим и посчитаем один общий скор)
         cols = [np.array([a], dtype=np.int32)]      # кандидаты (первым кладём якорь - потом отфильтруем)
         cov = [np.zeros(1, dtype=np.float32)]       # косинус co-visit
         uw = [np.zeros(1, dtype=np.float32)]        # вес юзера на item-е (из истории)
         rec = [np.zeros(1, dtype=np.float32)]       # свежесть просмотра (0..1)
+        fav = [np.zeros(1, dtype=np.float32)]       # 1 если item был в избранном у юзера (иначе 0)
 
         # 1) co-visit соседи якоря (они уже в той же группе)
         cc, cv = neighbors.get(a, (_EMPTY, _EMPTY))
@@ -65,6 +66,7 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
             cols.append(cc); cov.append(cv)
             uw.append(np.zeros(len(cc), dtype=np.float32))
             rec.append(np.zeros(len(cc), dtype=np.float32))
+            fav.append(np.zeros(len(cc), dtype=np.float32))
 
         # 2) история самого пользователя в этой же группе (самый сильный сигнал)
         uc = int(r.user_code)
@@ -76,10 +78,11 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
             msk = group[its] == g        # только та же группа, что у якоря
             its_g, ws_g = its[msk], ws[msk]
             lv = hist.last_view_t[lo:hi][msk]
+            fv = hist.is_fav[lo:hi][msk]
 
             if len(its_g) > p.user_top:  # если item-ов слишком много - оставляем top по весу
                 sel = np.argpartition(-ws_g, p.user_top)[:p.user_top]
-                its_g, ws_g, lv = its_g[sel], ws_g[sel], lv[sel]
+                its_g, ws_g, lv, fv = its_g[sel], ws_g[sel], lv[sel], fv[sel]
 
             if len(its_g):
                 age_h = (p.cutoff_us - lv) / 3.6e9       # возраст просмотра в часах (us -> h)
@@ -89,6 +92,7 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
                 cov.append(np.zeros(len(its_g), dtype=np.float32))
                 uw.append(ws_g.astype(np.float32))
                 rec.append(rec_u)
+                fav.append(fv.astype(np.float32))
 
         # 3) популярные в группе (fallback: если своих/похожих совсем мало)
         pt = pop_top.get(g, _EMPTY)
@@ -98,6 +102,7 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
             cov.append(np.zeros(len(pt_k), dtype=np.float32))
             uw.append(np.zeros(len(pt_k), dtype=np.float32))
             rec.append(np.zeros(len(pt_k), dtype=np.float32))
+            fav.append(np.zeros(len(pt_k), dtype=np.float32))
 
         if not cols:
             out.append(_EMPTY)
@@ -108,15 +113,18 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
         f_cov = np.concatenate(cov)
         f_uw = np.concatenate(uw)
         f_rec = np.concatenate(rec)
+        f_fav = np.concatenate(fav)
 
         # один и тот же item мог прийти из разных каналов -> сливаем дубли (берём max признака)
         uniq, inv = np.unique(items, return_inverse=True)
         u_cov = np.zeros(len(uniq), dtype=np.float32)
         u_uw = np.zeros(len(uniq), dtype=np.float32)
         u_rec = np.zeros(len(uniq), dtype=np.float32)
+        u_fav = np.zeros(len(uniq), dtype=np.float32)
         np.maximum.at(u_cov, inv, f_cov)
         np.maximum.at(u_uw, inv, f_uw)
         np.maximum.at(u_rec, inv, f_rec)
+        np.maximum.at(u_fav, inv, f_fav)
 
 
         # жёсткие фильтры выдачи: не сам якорь, не "уже писал", та же группа
@@ -124,12 +132,13 @@ def score_requests(requests, *, cat: Catalog, m, pop: np.ndarray, pop_top: dict,
         if len(excl):
             ok &= ~np.isin(uniq, excl)
         ok &= group[uniq] == gc
-        uniq, u_cov, u_uw, u_rec = uniq[ok], u_cov[ok], u_uw[ok], u_rec[ok]
+        uniq, u_cov, u_uw, u_rec, u_fav = uniq[ok], u_cov[ok], u_uw[ok], u_rec[ok], u_fav[ok]
 
         # итоговый скор (линейная смесь; log1p(pop) - чтобы популярность не забивала всё)
         score = (p.w_cov * u_cov
                  + p.w_user * (u_uw / (1.0 + u_uw))   # вес юзера "сжимаем" в 0..1 (иначе он в десятках и всё забивает)
                  + p.w_rec * u_rec
+                 + p.w_fav * u_fav                    # отдельный маленький буст, если item лежал в избранном
                  + p.w_pop * (np.log1p(pop[uniq]) / 10.0))
 
         order = np.argsort(-score, kind="stable")

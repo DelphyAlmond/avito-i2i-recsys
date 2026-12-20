@@ -16,8 +16,8 @@ class Params:
     cutoff_us: int = 0                               # момент отсечения (0 = момент сбора датасета)
     request_window_us: int = 6 * HOUR_US             # окно, в котором лежат якорные просмотры запросов
     horizon_us: int = DAY_US                         # таргет: 24 часа после отсечения
-    lookback_us: int = 7 * DAY_US                    # глубина истории для матрицы item×user
-    half_life_us: int = 3 * DAY_US                   # полураспад веса события
+    lookback_us: int = 14 * DAY_US                   # глубина истории для матрицы item×user (14д на proxy чуть лучше 7д)
+    half_life_us: int = 2 * DAY_US                   # полураспад веса события (2 дня: свежее важнее)
 
     w_view: float = 1.0              # вес просмотра (база)
     w_favorite: float = 4.0          # вес добавления в избранное (интерес сильнее просмотра)
@@ -32,8 +32,9 @@ class Params:
     # веса итогового скора (подобраны на proxy-валидации)
     w_cov: float = 0.5
     w_user: float = 3.0
-    w_rec: float = 0.5
+    w_rec: float = 1.0
     w_pop: float = 0.2
+    w_fav: float = 1.5               # буст за "в избранном" (is_fav из истории; не путать с w_favorite - весом события)
 
 
 TEST = Params()                                  # боевой прогон: отсечение 0

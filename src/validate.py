@@ -82,9 +82,9 @@ def run_validation(n_sample: int = 60000):
 
     # гоняем каждый канал по отдельности + итоговый бленд (чтобы видеть вклад каждого)
     variants = {
-        "popularity only": replace(p, w_cov=0.0, w_user=0.0, w_rec=0.0, w_pop=1.0),
-        "user history only": replace(p, w_cov=0.0, w_user=1.0, w_rec=0.0, w_pop=0.0),
-        "co-visit only": replace(p, w_cov=1.0, w_user=0.0, w_rec=0.0, w_pop=0.0),
+        "popularity only": replace(p, w_cov=0.0, w_user=0.0, w_rec=0.0, w_pop=1.0, w_fav=0.0),
+        "user history only": replace(p, w_cov=0.0, w_user=1.0, w_rec=0.0, w_pop=0.0, w_fav=0.0),
+        "co-visit only": replace(p, w_cov=1.0, w_user=0.0, w_rec=0.0, w_pop=0.0, w_fav=0.0),
         "BLEND (final)": p,
     }
     rows = []
