@@ -44,3 +44,37 @@ def aggregate_events(con, p: Params) -> pd.DataFrame:
                          -- user_code нумеруются по-разному от запуска к запуску, и ответы "плывут" на ~0.01% строк
     """).df()
     return rows
+
+
+def load_contacted_before(con, cutoff_us: int) -> pd.DataFrame:
+    # кто кому уже писал СТРОГО до отсечения -> эти пары (user, item) нельзя показывать в ответе
+    return con.sql(f"""
+        SELECT DISTINCT user_id, item_id
+        FROM read_parquet('{DATA_DIR}/history.parquet')
+        WHERE event_type = 'first_text_message'
+          AND event_time_offset_us < {cutoff_us}
+    """).df()
+
+
+def load_contacts_between(con, start_us: int, end_us: int) -> pd.DataFrame:
+    # первые сообщения продавцу в окне (t0, t0+24ч] - это и есть наш таргет (Ground Truth)
+    return con.sql(f"""
+        SELECT DISTINCT user_id, item_id
+        FROM read_parquet('{DATA_DIR}/history.parquet')
+        WHERE event_type = 'first_text_message'
+          AND event_time_offset_us >= {start_us}
+          AND event_time_offset_us < {end_us}
+    """).df()
+
+
+def load_view_requests(con, start_us: int, end_us: int) -> pd.DataFrame:
+    # просмотры за окно: уник. пары (user, anchor) + время последнего просмотра -> "запросы" для proxy
+    return con.sql(f"""
+        SELECT user_id, item_id AS anchor_item_id, max(event_time_offset_us) AS anchor_view_offset_us
+        FROM read_parquet('{DATA_DIR}/history.parquet')
+        WHERE event_type = 'view'
+          AND event_time_offset_us > {start_us}
+          AND event_time_offset_us <= {end_us}
+        GROUP BY 1, 2
+        ORDER BY 1, 2      -- фикс. порядок: иначе duckdb отдаёт строки как попало и sample(seed=42) не воспроизводим
+    """).df()
