@@ -27,3 +27,14 @@ class Catalog:
 
     def group_sizes(self) -> np.ndarray:
         return np.bincount(self.group, minlength=self.n_groups)
+
+
+@dataclass
+class PreparedEvents:
+    # события, приведённые к кодам: item_code, user_code + признаки пары
+    df: pd.DataFrame
+    users: pd.Index
+
+    @property
+    def n_users(self) -> int:
+        return len(self.users)
