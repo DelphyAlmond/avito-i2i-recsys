@@ -21,6 +21,11 @@ def load_catalog(con) -> pd.DataFrame:
     """).df()
 
 
+def load_requests(con, name: str = "requests") -> pd.DataFrame:
+    # просто читаем parquet как есть (requests / requests_extra)
+    return con.sql(f"SELECT * FROM read_parquet('{DATA_DIR}/{name}.parquet')").df()
+
+
 # [ * ] взвешенные пары (user, item) в окне (cutoff - lookback, cutoff]
 #       вес события = вес его типа * exp(-ln2 * (cutoff - t) / half_life)
 def aggregate_events(con, p: Params) -> pd.DataFrame:

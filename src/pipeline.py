@@ -9,7 +9,7 @@ import pandas as pd
 from .config import Params
 from .features import (Catalog, PreparedEvents, build_item_user_matrix, build_user_history,
                        item_popularity, top_popular_per_group)
-from . import data
+from . import data, model
 
 
 def prepare_pipeline(con, p: Params, log=print):
@@ -55,7 +55,35 @@ def build_cb_map(con, cat: Catalog, cutoff_us: int, user_ids=None) -> dict:
             for u, g in cb.groupby("user_id")}
 
 
-# [ ! ] предсказания для реквестов: пока ЗАГЛУШКА (батч-проход допишу после score_requests)
+# [ ! ] предсказания для реквестов (нужны колонки anchor_code, group, user_code, user_id).
+#       идём батчами по уникальным якорям: для батча считаем co-visit соседей, сразу скорим
+#       все запросы этого батча и выбрасываем соседей (экономия памяти)
 def predict_answers(requests: pd.DataFrame, *, cat: Catalog, m, pop, pop_top, hist, user_index,
                     cb_map: dict, p: Params, batch_anchors: int = 256, log=None) -> list[np.ndarray]:
-    raise NotImplementedError("predict_answers: ещё не написана (нужен score_requests + батч-проход)")
+    n = len(requests)
+    res: list[np.ndarray | None] = [None] * n   # ответы кладём по исходному индексу запроса
+
+    # сортируем запросы по якорю, чтобы запросы с одним якорем шли подряд
+    anchors = requests["anchor_code"].to_numpy()
+    order = np.argsort(anchors, kind="stable")
+    uniq, starts = np.unique(anchors[order], return_index=True)
+    bounds = list(starts) + [n]
+
+    t0 = time.time()
+    for bi in range(0, len(uniq), batch_anchors):
+        A = uniq[bi:bi + batch_anchors]      # якоря текущего батча
+        nb = model.covisit_neighbors(m, cat, A, top_n=p.covisit_top, batch=batch_anchors)
+
+        # все позиции запросов, у которых якорь из этого батча
+        idxs = np.concatenate([order[bounds[i]:bounds[i + 1]]
+                               for i in range(bi, min(bi + batch_anchors, len(uniq)))])
+        sub = requests.iloc[idxs].reset_index(drop=True)
+
+        tops = model.score_requests(sub, cat=cat, m=m, pop=pop, pop_top=pop_top, hist=hist,
+                                    user_index=user_index, cb_map=cb_map, neighbors=nb, p=p)
+        for k_, i_ in enumerate(idxs):
+            res[int(i_)] = tops[k_]
+
+        if log and (bi // batch_anchors) % 40 == 0:
+            log(f"  anchors {bi}/{len(uniq)} ({time.time()-t0:.0f}s)")
+    return res  # type: ignore
